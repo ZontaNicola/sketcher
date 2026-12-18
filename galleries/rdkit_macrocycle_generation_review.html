@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How RDKit builds macrocycles — review draft</title><style>
+:root{--paper:#fff;--bg:#f4f5f0;--ink:#16313c;--muted:#536d77;--line:#d5dfe0;--blue:#276e99;--green:#287d66;--orange:#c26b2b;--ghost:#b5c3c6}*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:25px}body{margin:0;color:var(--ink);background:var(--bg);font:16px/1.65 system-ui,sans-serif}main{max-width:1180px;margin:auto;padding:55px 45px 90px}h1{font-size:clamp(35px,5vw,62px);line-height:1.08;letter-spacing:-.045em;max-width:850px;margin:17px 0 25px}h2{font-size:31px;letter-spacing:-.025em;line-height:1.18;margin:12px 0 20px}h3{font-size:18px;margin:24px 0 8px}p{max-width:850px}.lead{font-size:21px;color:var(--muted);max-width:850px}.badge{display:inline-block;font-size:12px;font-weight:650;background:#ffeabc;color:#725014;padding:4px 11px;border-radius:20px}.meta,.caption{font-size:13px;color:var(--muted)}a{color:var(--blue)}nav{display:flex;flex-wrap:wrap;gap:12px 25px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:17px 0;margin:30px 0}nav a{text-decoration:none;font-size:14px}.section{border-bottom:1px solid var(--line);padding:45px 0}.eyebrow{font-size:12px;letter-spacing:.13em;text-transform:uppercase;font-weight:700;color:var(--green)}.illustration{background:var(--paper);border:1px solid var(--line);border-radius:13px;overflow:hidden;margin:26px 0}.illustration svg{width:100%;height:auto;display:block}.toolbar{display:flex;gap:16px;flex-wrap:wrap;align-items:center;padding:17px 22px;background:#edf2f2;border-top:1px solid var(--line)}button{border:1px solid var(--blue);background:var(--blue);color:white;border-radius:7px;padding:10px 15px;font:500 14px system-ui;cursor:pointer}button.secondary{color:var(--blue);background:white}button:focus-visible,input:focus-visible{outline:3px solid #d5ab4f;outline-offset:3px}input[type=range]{accent-color:var(--blue);width:240px}label{font-size:14px;display:inline-flex;gap:10px;align-items:center}.status{font-size:14px;color:var(--muted);flex:1;min-width:220px}.caption{padding:0 22px 16px}.columns{display:grid;grid-template-columns:1fr 1fr;gap:30px}.callout{border-left:3px solid var(--green);padding:8px 20px;background:#eaf1ed;margin:24px 0;max-width:900px}code{font:.86em ui-monospace,SFMono-Regular,Consolas,monospace}pre{background:#16313c;color:#e5efee;padding:20px;border-radius:8px;font:12px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:380px;overflow:auto}details{margin:20px 0}summary{cursor:pointer;color:var(--blue);font-size:14px;font-weight:600}.source{font-size:12px;margin:10px 0}.steps{padding-left:22px;max-width:850px}.steps li{padding:5px 0}.legend{display:flex;gap:18px;flex-wrap:wrap;padding:16px 22px 0;font-size:13px;color:var(--muted)}.swatch{display:inline-block;width:16px;height:3px;vertical-align:middle;margin-right:6px}.turns{font-family:ui-monospace,monospace;font-size:14px;letter-spacing:.08em}table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;vertical-align:top;padding:13px;border-bottom:1px solid var(--line)}td:first-child{width:42%;overflow-wrap:anywhere}.endnote{font-size:13px;color:var(--muted);padding-top:30px}@media(max-width:750px){main{padding:30px 18px}.columns{grid-template-columns:1fr;gap:0}h2{font-size:27px}.toolbar{padding:15px}input[type=range]{width:180px}}@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style></head><body><main>
+<header><span class="badge">DRAFT 5 · illustrated walkthrough</span><h1>How this branch builds a macrocycle drawing</h1><p class="lead">First reuse the shape of the whole ring system. If that fails, fit a macrocycle template more flexibly. Then complete the drawing one ring at a time, generating macrocycle shapes where needed.</p><p class="meta">This walkthrough assumes templates and de novo generation are both enabled. Source: <a href="https://github.com/rdkit/rdkit/commit/ba10f332a15cb2684cbcec8968afad633fadff49"><code>ba10f332a</code></a>, PR #9322.</p><nav><a href="#whole">1. Template the whole system</a><a href="#relaxed">2. Relax the macrocycle match</a><a href="#rings">3. Add rings one at a time</a><a href="#generate">4. Generate a macrocycle</a><a href="#macro-fusion">5. Attach another macrocycle</a><a href="#finish">6. Refine and finish</a></nav><p class="caption" style="padding:0">The first three illustrations are schematic carbon frameworks. The generation illustration uses turn sequences and coordinates captured from the actual C++ solver. Each code excerpt links to the full implementation.</p></header>
+<section class="section" id="whole"><span class="eyebrow">01 / Reuse the complete shape</span><h2>Try a template for the whole ring system</h2><p><code>EmbeddedFrag::embedFusedRings()</code> first collects all the atoms in the fused ring system and calls <code>matchToTemplate()</code>. A successful match supplies coordinates for the entire system, so the rings already have a consistent relative arrangement.</p><div class="illustration"><svg id="wholeSvg" viewBox="0 0 1080 440" role="img" aria-label="A distorted fused ring system takes on the coordinates of a matching stored template"></svg><div class="toolbar"><button id="wholePlay">Transfer template coordinates</button><button class="secondary" id="wholeReset">Reset</button><div class="status" id="wholeStatus" aria-live="polite">The connectivity matches; the stored coordinates supply the shape.</div></div><p class="caption">The movement illustrates copying matched coordinates; the implementation copies them directly rather than running this morph.</p></div><p>If no whole-system template matches, <code>findCoreRings()</code> can remove easily attached side rings and retry on the smaller core. If that also fails, the macrocycle receives special treatment.</p>
+<details><summary>Read the code: Whole-system template matching</summary><div class="source"><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/EmbeddedFrag.cpp#L652">EmbeddedFrag.cpp:652–660</a> · verbatim excerpt</div><pre><code>    bool foundTemplate = matchToTemplate(funion);
+    // bool foundTemplate = false;  // TEMPORARY: Set to false to skip
+    // templates (for testing MacrocycleGenerator)
+
+    if (foundTemplate) {
+      // Whole fused system template matched - we are done
+      return;
+    }
+  }</code></pre></details>
+</section>
+<section class="section" id="relaxed"><span class="eyebrow">02 / Fit the macrocycle more flexibly</span><h2>Allow a match with some substituents inside</h2><p>A useful macrocycle template can be rejected by strict degree constraints at inward-facing positions. <code>matchToTemplateMacrocycle()</code> tries a relaxed query for templates with the same number of ring atoms. It considers alternative atom mappings, checks stereochemistry and fused-ring geometry, and scores the surviving matches.</p><div class="columns"><div class="illustration"><svg id="relaxedSvg" viewBox="0 0 560 440" role="img" aria-label="Alternative template mappings put the same bulky substituent inside or outside the macrocycle"></svg><div class="toolbar"><button id="relaxedPlay">Compare another mapping</button></div><p class="caption">Schematic alternative atom mappings onto one template; the animation is not a recorded substructure-search trace.</p></div><div><h3>Prefer to keep bulky groups outside</h3><p>Positions marked internal in the template contribute a penalty proportional to the size of the substituent mapped there. A larger branch costs more than a smaller one.</p><p>The template score is the negative of that penalty. A zero-penalty match is preferred and permits an early exit; otherwise the best score among valid matches is used.</p><div class="callout"><strong id="relaxedStatus">Internal branch: 5 atoms × 10 = 50 penalty.</strong><p id="relaxedDetail">The relaxed match is allowed, but this mapping is less attractive because it puts the branch inside.</p></div><p>The selected template supplies the macrocycle coordinates. Angle refinement and permissible fused-ring reflections can then adapt those coordinates to their surroundings.</p></div></div>
+<details><summary>Read the code: Collect and select valid macrocycle template matches</summary><div class="source"><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/MacrocycleGenerator.cpp#L2739">MacrocycleGenerator.cpp:2739–2749</a> · verbatim excerpt</div><pre><code>    auto [matches, foundBestMatch] = processTemplateMatches(
+        ringMol, tmpl, cachedInfo, macrocycleRing, fusedRings, subInfo);
+
+    all_validMatches.insert(all_validMatches.end(), matches.begin(),
+                            matches.end());
+    if (foundBestMatch &amp;&amp; !matches.empty()) {
+      best = &amp;all_validMatches.back();
+      break;  // No need to check other templates if we found the best match
+    }
+  }
+  if (best == nullptr) {</code></pre></details>
+<details><summary>Read the code: Penalize branches assigned to internal positions</summary><div class="source"><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/MacrocycleGenerator.cpp#L2455">MacrocycleGenerator.cpp:2455–2482</a> · verbatim excerpt</div><pre><code>static double scoreTemplateMatch(
+    const RDKit::MatchVectType &amp;match, const CachedTemplateInfo &amp;cachedInfo,
+    const std::unordered_map&lt;unsigned int, size_t&gt; &amp;atomToPosition,
+    const std::map&lt;size_t, int&gt; &amp;sizesByPosition) {
+  const double PENALTY_PER_ATOM = 10.0;
+  double internalPenalty = 0.0;
+
+  for (const auto &amp;[templateAidx, molAidx] : match) {
+    // If this template position has a degree constraint, it's internal
+    if (static_cast&lt;size_t&gt;(templateAidx) &lt; cachedInfo.is_internal.size() &amp;&amp;
+        cachedInfo.is_internal[templateAidx]) {
+      // Find macrocycle position for this molecule atom
+      auto posIt = atomToPosition.find(molAidx);
+      if (posIt != atomToPosition.end()) {
+        // Look up total substituent size at this position
+        auto sizeIt = sizesByPosition.find(posIt-&gt;second);
+        if (sizeIt != sizesByPosition.end()) {
+          internalPenalty += sizeIt-&gt;second * PENALTY_PER_ATOM;
+        }
+      }
+    }
+  }
+
+  return -internalPenalty;
+}
+
+// Helper: Validate fusion constraints against molecule indices
+template &lt;typename PositionChecker&gt;</code></pre></details>
+</section>
+<section class="section" id="rings"><span class="eyebrow">03 / Complete the fused system</span><h2>Place a seed, then attach one ring at a time</h2><p>The largest macrocycle is preferred as the starting ring. Its shape may already come from a template; if no relaxed template works, the branch tries to generate it. Once a core or seed is placed, <code>findNextRingToEmbed()</code> selects an unplaced ring using the atoms it shares with the existing fragment.</p><div class="illustration"><div class="legend"><span><i class="swatch" style="background:var(--blue)"></i>Placed macrocycle</span><span><i class="swatch" style="background:var(--green)"></i>Attached small rings</span><span><i class="swatch" style="background:var(--orange)"></i>Shared anchor atoms</span></div><svg id="ringsSvg" viewBox="0 0 1080 490" role="img" aria-label="A macrocycle is placed, then a six-membered and five-membered ring move onto their shared bonds"></svg><div class="toolbar"><button id="ringsPlay">Build the ring system</button><label>Placement <input id="ringsProgress" type="range" min="0" max="3" step="0.01" value="0"></label><div id="ringsStatus" class="status" aria-live="polite">Start with the unplaced ring shapes.</div></div><p class="caption">Actual generated 12-membered macrocycle coordinates are used for the seed. Small-ring positions and the attachment motion are schematic. Dashed connectors pair the two shared atoms.</p></div><ol class="steps"><li><strong>Align shared atoms.</strong> For a shared bond, a two-atom transform moves the incoming ring onto the existing anchors.</li><li><strong>Choose its side.</strong> The usual ring path can reflect the incoming ring to reduce crowding.</li><li><strong>Merge coordinates.</strong> Shared atoms keep their existing positions; new atoms join the fragment.</li></ol><p>Small rings start from regular polygons. When the incoming ring is another macrocycle, the generator can instead build its shape using fusion constraints derived from the ring system that is already placed. A macrocycle generated with those fusion constraints skips the usual density-based reflection at that attachment step.</p>
+<details><summary>Read the code: Align and merge the incoming ring</summary><div class="source"><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/EmbeddedFrag.cpp#L887">EmbeddedFrag.cpp:887–901</a> · verbatim excerpt</div><pre><code>      trans.assign(this-&gt;computeTwoAtomTrans(aid1, aid2, coords[nextId]));
+      embRing.Transform(trans);
+
+      // Skip reflection for macrocycles generated with fusion constraints
+      // (orientation already determined by fusion constraints)
+      if (!isMacrocycleWithFusionConstraints) {
+        reflectIfNecessaryDensity(embRing, aid1, aid2);
+      }
+    }
+
+    this-&gt;mergeRing(embRing, commonAtomIds.size(), pinAtoms);
+    doneRings.push_back(nextId);
+  }
+}
+</code></pre></details>
+</section>
+
+
+
+<section class="section" id="generate"><span class="eyebrow">04 / Make a shape when a template is unavailable</span><h2>Build the macrocycle from left and right turns</h2><p><code>generateMacrocycleCoordinates()</code> turns the surrounding chemistry into constraints, then asks <code>MacrocycleGenerator::solve()</code> for a turn sequence. Each step in the discrete model is one bond long with a ±60° turn.</p><div class="columns"><div><h3>Constrain the useful shapes</h3><p>Fused small rings impose fixed turn patterns: a two-atom fusion gives R–R, while three shared atoms give R–L–R. Double-bond stereochemistry links neighbouring turns; triple bonds and fused-ring geometry add angle constraints. Existing coordinates also constrain how a second macrocycle can meet the first.</p></div><div><h3>Search and select a candidate</h3><p>The solver simplifies dependent choices, tries compatible turn balances and enumerates the independent turns. It rejects coincident nonadjacent hex-grid vertices and scores the remaining candidates for closure, spacing and the cost of inward-facing substituents.</p></div></div><div class="illustration"><svg id="generationSvg" viewBox="0 0 1080 470" role="img" aria-label="The actual winning 13-membered macrocycle path is built bond by bond, followed by its refined coordinate shape"></svg><div class="toolbar"><button id="generationPlay">Build and close the macrocycle</button><label>Construction <input id="generationProgress" type="range" min="0" max="23" step="0.02" value="0"></label><div id="generationStatus" class="status" aria-live="polite"></div></div><p class="caption">Actual 13-membered solver example. The path reveal shows the winning turns, not the order of the search. The final morph compares reconstruction with returned coordinates; it is not an iteration-by-iteration optimizer trace.</p></div><p class="turns" id="winningTurns"></p>
+<details><summary>Read the code: Build constraints and solve the macrocycle</summary><div class="source"><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/MacrocycleGenerator.cpp#L1925">MacrocycleGenerator.cpp:1925–1984</a> · verbatim excerpt</div><pre><code>std::vector&lt;RDGeom::Point2D&gt; generateMacrocycleCoordinates(
+    const RDKit::ROMol *mol, const RDKit::INT_VECT &amp;macrocycleRing,
+    const RDKit::VECT_INT_VECT &amp;allRings,
+    const std::map&lt;size_t, int&gt; &amp;substituentSizesByPosition, double bondLength,
+    int currentRingIndex, const RDGeom::INT_POINT2D_MAP *existingCoords) {
+  // Only attempt for macrocycles (size &gt; MACROCYCLE_SIZE_THRESHOLD)
+  if (macrocycleRing.size() &lt;= MACROCYCLE_SIZE_THRESHOLD) {
+    return {};
+  }
+
+  // Create MacrocycleGenerator
+  MacrocycleGenerator generator(macrocycleRing.size(), bondLength);
+
+  std::vector&lt;int&gt; macrocycleRingVec(macrocycleRing.begin(),
+                                     macrocycleRing.end());
+
+  // Convert allRings to std::vector&lt;std::vector&lt;int&gt;&gt; for helper function
+  std::vector&lt;std::vector&lt;int&gt;&gt; allRingsVec;
+  for (size_t i = 0; i &lt; allRings.size(); ++i) {
+    // Skip the current macrocycle by index
+    if (static_cast&lt;int&gt;(i) == currentRingIndex) {
+      continue;
+    }
+    const auto &amp;ring = allRings[i];
+    std::vector&lt;int&gt; ringVec(ring.begin(), ring.end());
+    allRingsVec.push_back(ringVec);
+  }
+
+  // Add fusion constraints
+  addFusedRingTurnConstraints(generator, macrocycleRingVec, allRings,
+                              currentRingIndex, existingCoords);
+
+  // Use the substituent sizes
+  generator.setSubstituentInfo(substituentSizesByPosition);
+
+  // Identify all angle constraints for fused small rings
+  auto angleConstraints =
+      identifyAngleConstraintsForFusedRings(macrocycleRingVec, allRingsVec);
+  for (const auto &amp;angleConstraint : angleConstraints) {
+    generator.addAngleConstraint(angleConstraint);
+  }
+
+  // Use the macrocycleRingVec for stereo/triple bond constraints
+  RDKit::INT_VECT processedRing(macrocycleRingVec.begin(),
+                                macrocycleRingVec.end());
+
+  addStereochemistryConstraints(generator, mol, processedRing);
+  addTripleBondAngleConstraints(generator, mol, processedRing);
+
+  // Get number of free positions before solving (for threshold scaling)
+  size_t numFreePositions = generator.getNumFreePositions();
+
+  // Solve for optimal turn sequence
+  if (!generator.solve()) {
+    return {};  // No solution found
+  }
+
+  // Check closure quality
+  double closureError = generator.getClosureError();
+</code></pre></details>
+<details><summary>Read the code: Reject clashes and score turn sequences</summary><div class="source"><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/MacrocycleGenerator.cpp#L483">MacrocycleGenerator.cpp:483–506</a> · verbatim excerpt</div><pre><code>  auto evaluateCandidate = [&amp;](const std::vector&lt;int&gt; &amp;candidate) {
+    const int candidateDiff =
+        std::accumulate(candidate.begin(), candidate.end(), 0);
+    if (candidateDiff == targetDiff &amp;&amp; validateConstraints(candidate)) {
+      int minDistance = calculateMinDistance(candidate);
+      // Skip if self-crossing detected (minDistance == 0)
+      // This applies to both even and odd rings using hex grid approximation
+      if (minDistance &gt; 0) {
+        double closureError = calculateClosureError(candidate);
+        double substituentPenalty = calculateSubstituentPenalty(candidate);
+        double score = closureError - MIN_DISTANCE_WEIGHT * minDistance +
+                       substituentPenalty;
+        if (score &lt; bestScore) {
+          bestScore = score;
+          bestTurns = candidate;
+        }
+      }
+    }
+  };
+
+  const size_t numAssignments = size_t{1} &lt;&lt; freePositions.size();
+  for (size_t assignment = 0; assignment &lt; numAssignments; ++assignment) {
+    evaluateCandidate(createCandidate(assignment));
+  }</code></pre></details>
+</section>
+<section class="section" id="macro-fusion"><span class="eyebrow">05 / Extend a generated macrocycle</span><h2>Use the shared region to generate the next macrocycle</h2><p>First generate coordinates for the initial macrocycle. Then identify the region it shares with the next ring and read that region's geometry in the incoming ring's traversal order. Those left/right turns become constraints while the generator chooses the rest of the second ring.</p><div class="illustration"><div class="legend"><span><i class="swatch" style="background:var(--blue)"></i>First generated macrocycle</span><span><i class="swatch" style="background:var(--green)"></i>Second generated macrocycle</span><span><i class="swatch" style="background:var(--orange)"></i>Four-atom common region A–B–C–D</span></div><svg id="fusionSvg" viewBox="0 0 1080 500" role="img" aria-label="Generate the first macrocycle, identify its four-atom shared path, derive matching left and right turns, then generate and merge the second macrocycle"></svg><div class="toolbar"><button id="fusionPlay">Generate both fused macrocycles</button><label>Construction <input id="fusionProgress" type="range" min="0" max="5" step="0.01" value="0"></label><div class="status" id="fusionStatus" aria-live="polite">Generate the first macrocycle.</div></div><p class="caption">Actual outputs of two calls to <code>generateMacrocycleCoordinates()</code> for 12-membered rings sharing four atoms. The first call has no existing-coordinate map; its generated coordinates are supplied to the second call. The motion illustrates construction rather than replaying the solver's search history.</p></div><ol class="steps"><li><strong>Generate the first ring.</strong> The first macrocycle's left/right sequence produces the blue coordinates. That generated shape becomes the fixed reference for the next ring.</li><li><strong>Identify the common region.</strong> In this example the rings share four consecutive atoms, A–B–C–D, rather than only a bond.</li><li><strong>Derive matching turn constraints.</strong> <code>shouldReverseMacrocycleForFusion()</code> establishes the incoming traversal direction. <code>addFusedRingTurnConstraints()</code> reads the first ring's coordinates and fixes the incoming middle-position turns. Here the incoming traversal is D→C→B→A, with middle turns L at C and R at B; the fusion endpoints receive R constraints.</li><li><strong>Generate the remaining path.</strong> The generator searches the remaining left/right choices for the second macrocycle while preserving those common-region turn constraints.</li><li><strong>Align and merge.</strong> The shared endpoints align the generated ring. In this example all four shared positions match to numerical precision. <code>mergeRing()</code> keeps the first ring's coordinates and adds only new atoms. The generated orientation is retained.</li></ol><p class="caption" style="padding:0">The implementation constrains turn signs along the shared region. It does not impose exact continuous-angle targets for those macrocycle middle positions. The captured example has a congruent shared path after alignment.</p>
+<details><summary>Read the code: Derive the shared middle-position turns from existing coordinates</summary><div class="source"><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/MacrocycleGenerator.cpp#L1665">MacrocycleGenerator.cpp:1665–1733</a> · verbatim excerpt</div><pre><code>    if (existingCoords &amp;&amp; isMacrocycle &amp;&amp; sharedPositions.size() &gt;= 3) {
+      // Check if all shared atoms have coordinates
+      bool allHaveCoords = true;
+      for (auto pos : sharedPositions) {
+        int atomIdx = macrocycleRingVec[pos];
+        if (existingCoords-&gt;find(atomIdx) == existingCoords-&gt;end()) {
+          allHaveCoords = false;
+          break;
+        }
+      }
+
+      if (allHaveCoords) {
+        // Build a turn sequence for all middle positions
+        std::vector&lt;int&gt; turnSequence;
+        size_t firstMiddlePos = sharedPositions[1];
+
+        // For each middle position, calculate the angle from existing coords
+        // and convert to turn direction
+        for (size_t i = 1; i &lt; sharedPositions.size() - 1; ++i) {
+          size_t pos = sharedPositions[i];
+          size_t prevPos = (pos == 0) ? macrocycleRingVec.size() - 1 : pos - 1;
+          size_t nextPos = (pos + 1) % macrocycleRingVec.size();
+
+          int prevAtom = macrocycleRingVec[prevPos];
+          int currAtom = macrocycleRingVec[pos];
+          int nextAtom = macrocycleRingVec[nextPos];
+
+          const auto &amp;prevPt = existingCoords-&gt;at(prevAtom);
+          const auto &amp;currPt = existingCoords-&gt;at(currAtom);
+          const auto &amp;nextPt = existingCoords-&gt;at(nextAtom);
+
+          // Calculate internal angle at current position
+          RDGeom::Point2D v1 = prevPt - currPt;
+          RDGeom::Point2D v2 = nextPt - currPt;
+          double angle = atan2(v2.y, v2.x) - atan2(v1.y, v1.x);
+          // Normalize to [-pi, pi]
+          while (angle &gt; M_PI) angle -= 2 * M_PI;
+          while (angle &lt; -M_PI) angle += 2 * M_PI;
+
+          // Convert internal angle to turn direction
+          // Internal angle ~120° (2π/3) → L turn (left/CCW)
+          // Internal angle ~-120° (-2π/3) → R turn (right/CW)
+          int turn;
+          if (angle &gt; 0) {
+            turn = -1;  // L turn for positive internal angle
+          } else {
+            turn = 1;  // R turn for negative internal angle
+          }
+          turnSequence.push_back(turn);
+
+          // TODO: we could constrain the angles here, so they are not changed
+          // by the ring refinement.
+        }
+
+        // Add a single constraint with the complete turn sequence
+        if (!turnSequence.empty()) {
+          TurnConstraint turnConstraint;
+          turnConstraint.position = firstMiddlePos;
+          turnConstraint.type = ConstraintType::FIXED;
+          turnConstraint.pattern = turnSequence;
+          turnConstraint.reason = &quot;from_existing_coords&quot;;
+          generator.addConstraint(turnConstraint);
+        }
+      }
+    }
+  }
+}
+
+DoubleBondStereoAtoms getDoubleBondStereoAtoms(const RDKit::Bond *bond,</code></pre></details>
+<details><summary>Read the code: Supply the first ring’s coordinates to the incoming generator</summary><div class="source"><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/EmbeddedFrag.cpp#L838">EmbeddedFrag.cpp:838–842</a> · verbatim excerpt</div><pre><code>        coords_vec = RDDepict::generateMacrocycleCoordinates(
+            dp_mol, macrocycleRing, fusedRings, subInfo.sizesByPosition,
+            BOND_LEN, nextId, &amp;embeddedCoords);
+      } catch (...) {
+        // Failed to generate coordinates (e.g., no solution found, out of</code></pre></details>
+</section>
+<section class="section" id="finish"><span class="eyebrow">06 / Refine the geometry</span><h2>Close the ring while preserving constrained angles</h2><p>A discrete turn sequence is a starting shape. The coordinate builder reconstructs it in 2D and adds a dummy endpoint so the closure gap can be measured. Odd-membered rings receive an extra angular correction across their free positions.</p><p><code>adjustAnglesForClosure()</code> uses a damped Jacobian update to distribute a closure correction across unconstrained angles. The dummy endpoint is then removed and the ring is recentered.</p><p>Matched templates have a related refinement path: <code>maybeRefineTemplateMatchedMacrocycle()</code> decides whether fused-ring or triple-bond angles need correcting. <code>refineMacrocycleWithAngleConstraints()</code> applies those target angles, distributes the angular difference across free positions and refines closure.</p><div class="callout"><strong>If no usable generated shape is found, the regular-polygon fallback remains available.</strong><p>The pipeline can continue attaching the other rings instead of requiring every macrocycle generation attempt to succeed.</p></div><p>After initial ring placement, the existing depiction pipeline performs general collision cleanup: bond or spiro flips, angle opening, bond shortening and path-angle expansion. These passes operate on the assembled drawing.</p>
+<details><summary>Read the code: Refine and store a matched template’s coordinates</summary><div class="source"><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/MacrocycleGenerator.cpp#L2085">MacrocycleGenerator.cpp:2085–2092</a> · verbatim excerpt</div><pre><code>  auto refinedCoords = refineMacrocycleWithAngleConstraints(
+      templateCoords, angleConstraints, 1.5);
+
+  // Apply refined coordinates back to the map
+  for (size_t i = 0; i &lt; macrocycleRing.size(); ++i) {
+    coords[macrocycleRing[i]] = refinedCoords[i];
+  }
+}</code></pre></details>
+</section>
+<section class="section" id="functions"><span class="eyebrow">Code-review reference</span><h2>Main functions in reading order</h2><table><thead><tr><th>Function</th><th>What to look for</th></tr></thead><tbody><tr><td><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/EmbeddedFrag.cpp#L637"><code>embedFusedRings()</code></a></td><td>The main sequence: whole-system template, core retry, macrocycle treatment and remaining rings.</td></tr><tr><td><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/EmbeddedFrag.cpp#L392"><code>matchToTemplate()</code></a></td><td>Try a strict template for the selected ring-system atoms.</td></tr><tr><td><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/DepictUtils.cpp#L244"><code>findCoreRings()</code></a></td><td>Remove easily attached side rings before retrying a template for the core.</td></tr><tr><td><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/EmbeddedFrag.cpp#L547"><code>embedMacrocycleWithFusedRings()</code></a></td><td>Obtain a macrocycle shape from relaxed matching or generation.</td></tr><tr><td><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/MacrocycleGenerator.cpp#L2690"><code>matchToTemplateMacrocycle()</code></a></td><td>Try same-sized macrocycle templates, choose a mapping and adapt the coordinates.</td></tr><tr><td><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/MacrocycleGenerator.cpp#L2455"><code>scoreTemplateMatch()</code></a></td><td>Weight internal substituent placement by substituent size.</td></tr><tr><td><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/DepictUtils.cpp#L321"><code>findNextRingToEmbed()</code></a></td><td>Choose the next ring from the atoms it shares with the placed fragment.</td></tr><tr><td><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/MacrocycleGenerator.cpp#L1925"><code>generateMacrocycleCoordinates()</code></a></td><td>Assemble fusion, substituent and chemistry constraints for the generator.</td></tr><tr><td><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/MacrocycleGenerator.cpp#L163"><code>MacrocycleGenerator::solve()</code></a></td><td>Apply and simplify turn constraints, then try compatible turn balances.</td></tr><tr><td><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/MacrocycleGenerator.cpp#L420"><code>findOptimalTurnSequence()</code></a></td><td>Enumerate independent turns and select an accepted candidate.</td></tr><tr><td><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/MacrocycleGenerator.cpp#L669"><code>generateCoordinates()</code></a></td><td>Convert the selected turns to Cartesian coordinates and close the ring.</td></tr><tr><td><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/MacrocycleGenerator.cpp#L773"><code>adjustAnglesForClosure()</code></a></td><td>Distribute closure corrections over unconstrained angles.</td></tr><tr><td><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/MacrocycleGenerator.cpp#L2006"><code>maybeRefineTemplateMatchedMacrocycle()</code></a></td><td>Decide whether a matched macrocycle needs fused-ring or triple-bond angle correction.</td></tr><tr><td><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/MacrocycleGenerator.cpp#L1252"><code>refineMacrocycleWithAngleConstraints()</code></a></td><td>Apply angle targets and refine the resulting ring closure.</td></tr><tr><td><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/MacrocycleGenerator.cpp#L1566"><code>shouldReverseMacrocycleForFusion()</code></a></td><td>Choose incoming traversal consistently with the already placed macrocycle.</td></tr><tr><td><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/MacrocycleGenerator.cpp#L1616"><code>addFusedRingTurnConstraints()</code></a></td><td>Build endpoint and middle-position fusion-turn constraints using shared atoms and existing coordinates.</td></tr><tr><td><a href="https://github.com/rdkit/rdkit/blob/ba10f332a15cb2684cbcec8968afad633fadff49/Code/GraphMol/Depictor/EmbeddedFrag.cpp#L1084"><code>mergeRing()</code></a></td><td>Keep shared coordinates and add the incoming ring’s new atoms.</td></tr></tbody></table></section>
+<p class="endnote">Draft 5 · illustrations explain the construction steps with both approaches enabled. Source links are pinned to <code>ba10f332a</code>. This document is a draft for review, not a new algorithm specification.</p>
+</main><script type="application/json" id="fusionData">{"reversed":true,"firstGenerated":true,"sharedFitError":6.28037e-16,"seed":[[0,0,-2.598076211],[2,0.75,-1.299038106],[3,2.25,-1.299038106],[1,3,0],[11,2.25,1.299038106],[10,0.75,1.299038106],[9,0,2.598076211],[8,-1.5,2.598076211],[7,-2.25,1.299038106],[6,-1.5,0],[5,-2.25,-1.299038106],[4,-1.5,-2.598076211]],"shared":[0,2,3,1],"constraints":[{"atom":1,"position":8,"turn":1,"middle":false},{"atom":3,"position":9,"turn":-1,"middle":true},{"atom":2,"position":10,"turn":1,"middle":true},{"atom":0,"position":11,"turn":1,"middle":false}],"incoming":[[12,0,-2.598076211,0.75,-3.897114317],[13,0.75,-1.299038106,2.25,-3.897114317],[14,2.25,-1.299038106,3,-5.196152423],[15,3,0,4.5,-5.196152423],[16,2.25,1.299038106,5.25,-3.897114317],[17,0.75,1.299038106,4.5,-2.598076211],[18,0,2.598076211,5.25,-1.299038106],[19,-1.5,2.598076211,4.5,-4.440892099e-16],[1,-2.25,1.299038106,3,0],[3,-1.5,0,2.25,-1.299038106],[2,-2.25,-1.299038106,0.75,-1.299038106],[0,-1.5,-2.598076211,0,-2.598076211]]}
+</script><script type="application/json" id="traceData">[
+{"n":12,"hexGap":1.90854e-15,"turns":[-1,1,1,1,-1,1,1,1,-1,1,1,1],"raw":[[0,0],[0.75,-1.2990381],[2.25,-1.2990381],[3,-1.110223e-16],[2.25,1.2990381],[3,2.5980762],[2.25,3.8971143],[0.75,3.8971143],[2.220446e-16,2.5980762],[-1.5,2.5980762],[-2.25,1.2990381],[-1.5,3.3306691e-16],[-1.3322676e-15,-1.3665948e-15]],"final":[[-0.75,-1.2990381],[0,-2.5980762],[1.5,-2.5980762],[2.25,-1.2990381],[1.5,0],[2.25,1.2990381],[1.5,2.5980762],[0,2.5980762],[-0.75,1.2990381],[-2.25,1.2990381],[-3,0],[-2.25,-1.2990381]]},
+{"n":13,"hexGap":1.5,"turns":[-1,1,-1,1,1,1,-1,1,1,-1,1,1,1],"raw":[[0,0],[0.85209712,-1.2344758],[2.3326725,-0.99385888],[3.371759,-2.0756625],[4.7945637,-1.6006606],[4.9753687,-0.11159725],[3.7075836,0.69010149],[3.6471847,2.188885],[2.2672155,2.7768349],[1.1444494,1.7821509],[-0.31196332,2.1411244],[-1.2606314,0.97921697],[-0.61759255,-0.37595868],[0.88240745,-0.37595868]],"final":[[-1.7547782,-0.57669635],[-0.90682083,-1.8140194],[0.56916137,-1.5466684],[1.6369769,-2.6001247],[3.03097,-2.0462446],[3.1114774,-0.5484066],[1.8106067,0.1984103],[1.7416765,1.6968257],[0.40347416,2.3744793],[-0.85145599,1.552804],[-2.2096029,2.1895433],[-3.4169153,1.2993766],[-3.1647697,-0.17927909]]},
+{"n":14,"hexGap":3.2215407e-15,"turns":[1,-1,1,1,-1,1,1,1,-1,1,1,-1,1,1],"raw":[[0,0],[0.75,1.2990381],[2.25,1.2990381],[3,2.5980762],[2.25,3.8971143],[3,5.1961524],[2.25,6.4951905],[0.75,6.4951905],[2.220446e-16,5.1961524],[-1.5,5.1961524],[-2.25,3.8971143],[-1.5,2.5980762],[-2.25,1.2990381],[-1.5,-1.110223e-16],[-2.6645353e-15,-1.810684e-15]],"final":[[-0.375,-3.2475953],[0.375,-1.9485572],[1.875,-1.9485572],[2.625,-0.64951905],[1.875,0.64951905],[2.625,1.9485572],[1.875,3.2475953],[0.375,3.2475953],[-0.375,1.9485572],[-1.875,1.9485572],[-2.625,0.64951905],[-1.875,-0.64951905],[-2.625,-1.9485572],[-1.875,-3.2475953]]}
+]
+</script><script>
+'use strict';
+const $=id=>document.getElementById(id),NS='http://www.w3.org/2000/svg',C={blue:'#276e99',green:'#287d66',orange:'#c26b2b',ghost:'#b5c3c6',ink:'#16313c',muted:'#536d77'};
+function el(tag,attrs={},text=''){const e=document.createElementNS(NS,tag);for(const[k,v]of Object.entries(attrs))e.setAttribute(k,v);if(text)e.textContent=text;return e;}
+function text(svg,x,y,label,color=C.ink,size=16,anchor='middle'){svg.append(el('text',{x,y,fill:color,'font-size':size,'font-family':'system-ui,sans-serif','text-anchor':anchor},label));}
+const plus=(a,b)=>[a[0]+b[0],a[1]+b[1]],sub=(a,b)=>[a[0]-b[0],a[1]-b[1]],mul=(a,s)=>[a[0]*s,a[1]*s],mix=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t],mean=p=>mul(p.reduce((a,b)=>plus(a,b),[0,0]),1/p.length),map=(p,x,y,s)=>[x+p[0]*s,y-p[1]*s],ease=t=>t*t*(3-2*t);
+function polygon(n,r=3){return Array.from({length:n},(_,i)=>[r*Math.cos(2*Math.PI*i/n+Math.PI/12),r*Math.sin(2*Math.PI*i/n+Math.PI/12)]);}
+function attached(base,i,n){const a=base[i],b=base[(i+1)%base.length],choices=[-1,1].map(sign=>{let points=[a,b],v=sub(b,a),p=b;for(let j=0;j<n-2;j++){let angle=sign*2*Math.PI/n;v=[v[0]*Math.cos(angle)-v[1]*Math.sin(angle),v[0]*Math.sin(angle)+v[1]*Math.cos(angle)];p=plus(p,v);points.push(p);}return points;});const center=mean(base);return choices.sort((x,y)=>Math.hypot(...sub(mean(y),center))-Math.hypot(...sub(mean(x),center)))[0];}
+function ring(svg,p,color=C.blue,opts={}){svg.append(el('polygon',{points:p.map(q=>q.join(',')).join(' '),fill:'none',stroke:color,'stroke-width':opts.width||3,'stroke-linejoin':'round',...(opts.dash?{'stroke-dasharray':'7 6'}:{}),opacity:opts.opacity??1}));}
+function pins(svg,p,letters=['A','B']){p.forEach((q,i)=>{svg.append(el('circle',{cx:q[0],cy:q[1],r:6,fill:'#fff',stroke:C.orange,'stroke-width':3}));text(svg,q[0]+12,q[1]-11,letters[i],C.orange,13,'start');});}
+const jobs={};function animate(key,from,to,duration,draw,done=()=>{}){if(jobs[key])cancelAnimationFrame(jobs[key]);let start=null;function frame(t){if(start===null)start=t;let u=Math.min(1,(t-start)/duration);draw(from+(to-from)*u);if(u<1)jobs[key]=requestAnimationFrame(frame);else{jobs[key]=null;done();}}jobs[key]=requestAnimationFrame(frame);}
+const base=polygon(12),side6=attached(base,1,6),side5=attached(base,7,5);const warp=p=>[.76*p[0]+.22*p[1],.82*p[1]+.2*Math.sin(p[0])];let wholeT=0;
+function drawWhole(t){wholeT=t;let svg=$('wholeSvg');svg.replaceChildren();text(svg,265,38,'Target ring system',C.ink,19);text(svg,810,38,'Matching stored template',C.ink,19);svg.append(el('line',{x1:540,y1:65,x2:540,y2:375,stroke:'#e0e7e7'}));for(const [pts,color]of [[base,C.blue],[side6,C.green],[side5,C.green]]){ring(svg,pts.map(p=>map(mix(warp(p),p,ease(t)),265,220,36)),color);ring(svg,pts.map(p=>map(p,810,220,36)),color);}for(const i of [1,4,8]){let p=map(mix(warp(base[i]),base[i],ease(t)),265,220,36),q=map(base[i],810,220,36);for(const a of [p,q]){svg.append(el('circle',{cx:a[0],cy:a[1],r:6,fill:C.orange}));text(svg,a[0]+12,a[1]-10,String(i),C.orange,12,'start');}}text(svg,265,414,t<1?'Same connectivity, coordinates still being transferred':'Matched atoms now carry the template shape',C.muted,14);text(svg,810,414,'One match places the whole fused framework',C.muted,14);$('wholeStatus').textContent=t<1?'Matched atoms receive the stored template coordinates.':'The complete ring system is placed; ring-by-ring construction is unnecessary.';}
+$('wholePlay').onclick=()=>{drawWhole(0);animate('whole',0,1,1700,drawWhole);};$('wholeReset').onclick=()=>{if(jobs.whole)cancelAnimationFrame(jobs.whole);drawWhole(0);};drawWhole(0);
+const relaxed=Array.from({length:12},(_,i)=>{let a=2*Math.PI*i/12-Math.PI/2,r=i===0?1.7:3;return[r*Math.cos(a),r*Math.sin(a)];});let relaxedT=0;
+function drawRelaxed(t){relaxedT=t;let svg=$('relaxedSvg');svg.replaceChildren();const project=p=>map(p,255,225,44);ring(svg,relaxed.map(project),C.green);let inner=project(relaxed[0]);svg.append(el('circle',{cx:inner[0],cy:inner[1],r:7,fill:C.orange}));text(svg,inner[0]+15,inner[1]-13,'internal position',C.orange,13,'start');let a=mix(relaxed[0],relaxed[3],ease(t)),end=mix(plus(relaxed[0],[0,1.35]),plus(relaxed[3],[1.3,0]),ease(t)),p=project(a),q=project(end);svg.append(el('line',{x1:p[0],y1:p[1],x2:q[0],y2:q[1],stroke:C.blue,'stroke-width':4}));svg.append(el('circle',{cx:q[0],cy:q[1],r:23,fill:'#d7e8f2',stroke:C.blue,'stroke-width':2}));text(svg,q[0],q[1]+5,'5',C.blue,15);text(svg,280,36,t<.5?'Mapping A: bulky group faces inward':'Mapping B: bulky group faces outward',C.ink,18);text(svg,280,419,'Blue branch = the same five-atom substituent',C.muted,13);$('relaxedStatus').textContent=t<.5?'Internal branch: 5 atoms × 10 = 50 penalty.':'External branch: no internal penalty.';$('relaxedDetail').textContent=t<.5?'The relaxed match is allowed, but this mapping is less attractive because it puts the branch inside.':'The alternative atom mapping keeps the same branch outside, so it is preferred if the chemistry and fusion checks pass.';}
+$('relaxedPlay').onclick=()=>animate('relaxed',relaxedT,relaxedT>.5?0:1,1700,drawRelaxed);drawRelaxed(0);
+const traces=JSON.parse($('traceData').textContent),macro=traces[0].final,ring6=attached(macro,1,6),ring5=attached(macro,6,5);let ringStage=0;
+function drawRings(stage){ringStage=stage;let svg=$('ringsSvg');svg.replaceChildren();const project=p=>map(p,540,225,32);ring(svg,macro.map(project),C.ghost,{dash:true,width:2});if(stage>0)ring(svg,macro.map(project),C.blue,{opacity:Math.min(1,stage)});for(const[pts,start,end,n,offset]of [[ring6,1,2,6,[-9,1.8]],[ring5,2,3,5,[10,-1]]]){let t=ease(Math.max(0,Math.min(1,stage-start))),moving=pts.map(p=>project(plus(p,mul(offset,1-t))));ring(svg,moving,t===1?C.green:C.ghost,{dash:t<1});const label=mean(moving);text(svg,label[0],label[1]+5,n+'-ring',t===1?C.green:C.muted,14);if(stage>=start&&stage<end){let anchors=pts.slice(0,2).map(project);for(let i=0;i<2;i++)svg.append(el('line',{x1:moving[i][0],y1:moving[i][1],x2:anchors[i][0],y2:anchors[i][1],stroke:C.orange,'stroke-width':1.5,'stroke-dasharray':'5 5'}));pins(svg,anchors);pins(svg,moving.slice(0,2));}}
+text(svg,540,36,stage<1?'Place the macrocycle seed':stage<2?'Align the incoming six-membered ring':stage<3?'Align the next ring on its shared bond':'The fused ring system is assembled',C.ink,20);$('ringsStatus').textContent=stage<1?'The macrocycle provides the initial frame.':stage<2?'Pair the shared atoms A and B, then transform the incoming ring.':stage<3?'Keep placed atoms fixed and merge only the new ring atoms.':'Both small rings share the original macrocycle coordinates.';$('ringsProgress').value=stage;}
+$('ringsPlay').onclick=()=>{drawRings(0);animate('rings',0,3,6500,drawRings);};$('ringsProgress').oninput=()=>{if(jobs.rings)cancelAnimationFrame(jobs.rings);drawRings(+$('ringsProgress').value);};drawRings(0);
+const sample=traces[1];const rawCenter=mean(sample.raw.slice(0,sample.n)),raw=sample.raw.map(p=>sub(p,rawCenter));let genStage=0;
+function drawGeneration(stage){genStage=stage;let svg=$('generationSvg');svg.replaceChildren();let blend=ease(Math.max(0,Math.min(1,(stage-sample.n)/10))),pts=raw.slice(0,sample.n).map((p,i)=>mix(p,sample.final[i],blend)),shown=Math.min(sample.n,Math.floor(stage)),project=p=>map(p,540,235,48),visible=pts.slice(0,Math.max(1,shown+1));svg.append(el('polyline',{points:visible.map(project).map(p=>p.join(',')).join(' '),fill:'none',stroke:C.blue,'stroke-width':3,'stroke-linejoin':'round'}));visible.forEach((p,i)=>{let q=project(p);svg.append(el('circle',{cx:q[0],cy:q[1],r:4.5,fill:C.blue}));text(svg,q[0]+10,q[1]-8,i,C.muted,11,'start');});if(stage>=sample.n){let first=project(pts[0]),last=project(pts[sample.n-1]);if(blend===0){let dummy=project(raw[sample.n]);svg.append(el('line',{x1:last[0],y1:last[1],x2:dummy[0],y2:dummy[1],stroke:C.blue,'stroke-width':3}));svg.append(el('line',{x1:dummy[0],y1:dummy[1],x2:first[0],y2:first[1],stroke:C.orange,'stroke-width':2,'stroke-dasharray':'6 5'}));svg.append(el('circle',{cx:dummy[0],cy:dummy[1],r:8,fill:'white',stroke:C.orange,'stroke-width':2}));text(svg,dummy[0]+14,dummy[1]+15,'dummy endpoint',C.orange,13,'start');}else svg.append(el('line',{x1:last[0],y1:last[1],x2:first[0],y2:first[1],stroke:C.green,'stroke-width':3}));}text(svg,540,36,stage<sample.n?'Follow the winning left/right turn sequence':blend<1?'Adjust the coordinates to close the ring':'Returned macrocycle coordinates',C.ink,20);$('generationStatus').textContent=stage<sample.n?'Building bond '+Math.floor(stage)+' of '+sample.n+'.':blend<1?'Compare the reconstructed path with the refined coordinates.':'The dummy is removed and the ring is recentered.';$('generationProgress').value=stage;}
+$('winningTurns').textContent='Winning turns: '+sample.turns.map(t=>t===1?'R':'L').join(' · ');$('generationPlay').onclick=()=>{drawGeneration(0);animate('generation',0,23,10500,drawGeneration);};$('generationProgress').oninput=()=>{if(jobs.generation)cancelAnimationFrame(jobs.generation);drawGeneration(+$('generationProgress').value);};drawGeneration(0);
+const fusionTrace=JSON.parse($('fusionData').textContent);
+const fusionCenter=mean(fusionTrace.seed.map(p=>p.slice(1))),fusionShared=new Set(fusionTrace.shared);
+const fusionUnique=fusionTrace.incoming.filter(p=>!fusionShared.has(p[0])).map(p=>p.slice(3,5));
+const fusionDirection=sub(mean(fusionUnique),fusionCenter),fusionAngle=-Math.atan2(fusionDirection[1],fusionDirection[0]);
+function rotatePoint(p,angle){return[p[0]*Math.cos(angle)-p[1]*Math.sin(angle),p[0]*Math.sin(angle)+p[1]*Math.cos(angle)];}
+const fusionWorld=p=>rotatePoint(sub(p,fusionCenter),fusionAngle),fusionProject=p=>map(p,310,255,36);
+const fusionSeed=fusionTrace.seed.map(p=>fusionWorld(p.slice(1))),fusionRaw=fusionTrace.incoming.map(p=>p.slice(1,3)),fusionFinal=fusionTrace.incoming.map(p=>fusionWorld(p.slice(3,5)));
+const fusionRawCenter=mean(fusionRaw),fusionFinalCenter=mean(fusionFinal);
+const fusionDelta=Math.atan2(...sub(fusionFinal[1],fusionFinal[0]).reverse())-Math.atan2(...sub(fusionRaw[1],fusionRaw[0]).reverse());
+const fusionAnchors=fusionTrace.shared.map(id=>fusionWorld(fusionTrace.seed.find(p=>p[0]===id).slice(1)));
+const fusionLetters=fusionTrace.shared.map((id,i)=>String.fromCharCode(65+i));
+const fusionLetter=id=>fusionLetters[fusionTrace.shared.indexOf(id)];
+const fusionSharedIndices=fusionTrace.constraints.map(c=>fusionTrace.incoming.findIndex(p=>p[0]===c.atom));
+let fusionWalkStart=fusionTrace.incoming.findIndex((p,i)=>fusionShared.has(p[0])&&!fusionShared.has(fusionTrace.incoming[(i+1)%fusionRaw.length][0]));
+const fusionNewPath=[fusionWalkStart];for(let j=1;j<=fusionRaw.length;j++){let i=(fusionWalkStart+j)%fusionRaw.length;fusionNewPath.push(i);if(fusionShared.has(fusionTrace.incoming[i][0]))break;}
+let fusionStage=0;
+function fusionPositions(stage){const alignment=ease(Math.max(0,Math.min(1,stage-4))),center=mix([815,255],fusionProject(fusionFinalCenter),alignment);return fusionRaw.map(p=>map(rotatePoint(sub(p,fusionRawCenter),fusionDelta*alignment),center[0],center[1],36));}
+function pathLine(svg,pts,color,width=3,dash=false){svg.append(el('polyline',{points:pts.map(p=>p.join(',')).join(' '),fill:'none',stroke:color,'stroke-width':width,'stroke-linejoin':'round',...(dash?{'stroke-dasharray':'5 5'}:{})}));}
+function drawFusion(stage){fusionStage=stage;let svg=$('fusionSvg');svg.replaceChildren();let incoming=fusionPositions(stage),seed=fusionSeed.map(fusionProject);const firstCount=Math.min(seed.length,Math.floor(Math.min(1,stage)*seed.length)+1);
+if(stage<1){pathLine(svg,seed.slice(0,firstCount),C.blue);seed.slice(0,firstCount).forEach(p=>svg.append(el('circle',{cx:p[0],cy:p[1],r:3.5,fill:C.blue})));}else ring(svg,seed,C.blue);
+text(svg,310,68,stage<1?'Generate the first ring from left/right turns':'First macrocycle: generated and held fixed',C.blue,15);
+if(stage>=1){const visible=Math.min(fusionAnchors.length,Math.floor((stage-1)*fusionAnchors.length)+1);const anchored=fusionAnchors.map(fusionProject);pathLine(svg,anchored.slice(0,visible),C.orange,5);pins(svg,anchored.slice(0,visible),fusionLetters.slice(0,visible));}
+if(stage>=2){const fragment=fusionSharedIndices.map(i=>incoming[i]);pathLine(svg,fragment,C.orange,4);const sharedMoving=fusionTrace.shared.map(id=>incoming[fusionTrace.incoming.findIndex(p=>p[0]===id)]);pins(svg,sharedMoving,fusionLetters);
+if(stage<3){const center=mean(fragment);text(svg,815,84,'Read the same region in incoming traversal order',C.muted,14);const pattern=fusionTrace.constraints.map(c=>fusionLetter(c.atom)+': '+(c.middle?'fixed '+(c.turn===1?'R':'L'):'endpoint R')).join('  ·  ');text(svg,815,108,pattern,C.orange,13);fusionTrace.constraints.filter(c=>c.middle).forEach(c=>{let i=fusionTrace.incoming.findIndex(p=>p[0]===c.atom),p=incoming[i];text(svg,p[0]+22,p[1]+24,c.turn===1?'R':'L',C.orange,18,'start');});}}
+if(stage>3){const build=Math.max(0,Math.min(1,stage-3)),count=Math.min(fusionNewPath.length,1+Math.floor(build*(fusionNewPath.length-1)));pathLine(svg,fusionNewPath.slice(0,count).map(i=>incoming[i]),C.green);fusionNewPath.slice(1,Math.max(1,count-1)).forEach(i=>{let p=incoming[i];svg.append(el('circle',{cx:p[0],cy:p[1],r:3.5,fill:C.green}));});}
+if(stage>=4&&stage<5){const fixed=fusionAnchors.map(fusionProject),moving=fusionTrace.shared.map(id=>incoming[fusionTrace.incoming.findIndex(p=>p[0]===id)]);for(let i=0;i<fixed.length;i++)svg.append(el('line',{x1:moving[i][0],y1:moving[i][1],x2:fixed[i][0],y2:fixed[i][1],stroke:C.orange,'stroke-width':1.4,'stroke-dasharray':'5 6'}));}
+const headings=['Generate the first macrocycle','Identify the common A–B–C–D region','Fix the incoming turns along that region','Generate the second macrocycle around those turns','Align the matching shared path and merge new atoms','Two generated macrocycles share A–B–C–D'];text(svg,540,32,headings[Math.min(5,Math.floor(stage))],C.ink,19);
+$('fusionStatus').textContent=stage<1?'The first ring is generated, not initialized as a regular polygon.':stage<2?'Four shared atoms define a three-bond common region.':stage<3?'The incoming middle-turn signs are derived from the first ring’s coordinates.':stage<4?'Search the remaining left/right choices while keeping the common-region turns fixed.':stage<5?'All four shared atoms coincide; reuse their existing coordinates.':'The first generated ring stays fixed throughout the second ring’s construction.';$('fusionProgress').value=stage;
+}
+$('fusionPlay').onclick=()=>{drawFusion(0);animate('fusion',0,5,12500,drawFusion);};$('fusionProgress').oninput=()=>{if(jobs.fusion)cancelAnimationFrame(jobs.fusion);drawFusion(+$('fusionProgress').value);};drawFusion(0);
+
+</script></body></html>
